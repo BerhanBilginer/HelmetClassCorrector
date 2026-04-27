@@ -41,6 +41,7 @@ def analyze_single_image(classifier, image_path, output_dir, use_tta=False):
       1. 4 katmanlı Grad-CAM karşılaştırma (Stage3, FPN P5/P4/P3)
       2. TTA vs normal tahmin karşılaştırması
     """
+    class_names = ['aglasmis', 'boyuna', 'enine']
     image_path = Path(image_path)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -49,21 +50,23 @@ def analyze_single_image(classifier, image_path, output_dir, use_tta=False):
 
     # Normal prediction
     result_normal = classifier.predict(image_path, return_proba=True)
-    label_normal = 'helmet' if result_normal['prediction'] == 1 else 'no_helmet'
+    label_normal = class_names[result_normal['prediction']]
 
     print(f"\n📸 {image_path.name}")
     print(f"   Normal:  {label_normal} ({result_normal['confidence']:.1%})")
-    print(f"   Probs:   helmet={result_normal['probabilities']['helmet']:.3f} | "
-          f"no_helmet={result_normal['probabilities']['no_helmet']:.3f}")
+    print(f"   Probs:   aglasmis={result_normal['probabilities']['aglasmis']:.3f} | "
+          f"boyuna={result_normal['probabilities']['boyuna']:.3f} | "
+          f"enine={result_normal['probabilities']['enine']:.3f}")
 
     # TTA prediction
     if use_tta:
         result_tta = classifier.predict_tta(image_path, return_proba=True)
-        label_tta = 'helmet' if result_tta['prediction'] == 1 else 'no_helmet'
+        label_tta = class_names[result_tta['prediction']]
         print(f"   TTA:     {label_tta} ({result_tta['confidence']:.1%}) "
               f"[{result_tta['tta_views']} views]")
-        print(f"   Probs:   helmet={result_tta['probabilities']['helmet']:.3f} | "
-              f"no_helmet={result_tta['probabilities']['no_helmet']:.3f}")
+        print(f"   Probs (TTA): aglasmis={result_tta['probabilities']['aglasmis']:.3f} | "
+              f"boyuna={result_tta['probabilities']['boyuna']:.3f} | "
+              f"enine={result_tta['probabilities']['enine']:.3f}")
 
     # Grad-CAM comparison across layers
     print("   Grad-CAM üretiliyor...")
@@ -108,7 +111,8 @@ def analyze_dataset(classifier, dataset_dir, split='test', output_dir='gradcam_o
         'tta_recoveries': 0,
     }
 
-    classes = {'helmet': 1, 'no_helmet': 0}
+    classes = {'aglasmis': 0, 'boyuna': 1, 'enine': 2}
+    labels_map = {0: "aglasmis", 1: "boyuna", 2: "enine"}
 
     for class_name, class_id in classes.items():
         class_dir = dataset_dir / class_name
@@ -155,7 +159,7 @@ def analyze_dataset(classifier, dataset_dir, split='test', output_dir='gradcam_o
                 stats['errors'].append({
                     'image': str(img_path),
                     'true_label': class_name,
-                    'pred_label': 'helmet' if pred == 1 else 'no_helmet',
+                    'pred_label': labels_map[pred],
                     'confidence': conf,
                     'tta_recovered': tta_recovered,
                     'tta_conf': tta_result['confidence'] if tta_result else None,

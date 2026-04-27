@@ -29,11 +29,14 @@ wheels/
 # Dataset
 kiran_dataset/
 dataset/
+cnn_dataset/
 test/cropped_images/
 
-# Trained models (optional - uncomment if you want to track them)
-# models/trained/*.pkl
-# models/trained/*.pth
+# Trained models
+models/trained/
+models/trained_crack/
+*.pth
+*.pkl
 
 # IDE
 .vscode/
@@ -55,6 +58,8 @@ cnn_classifier_confusion_matrix.png
 feature_classifier_*.png
 image_analysis.xlsx
 image_analysis.csv
+training_history.png
+confusion_matrix.png
 
 # Temporary files
 *.tmp

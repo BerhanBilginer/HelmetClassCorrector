@@ -116,7 +116,7 @@ def bgr_to_rgb(img):
     return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
 
 
-COLORS = {"helmet": (0, 200, 0), "no_helmet": (0, 0, 255)}
+COLORS = {"aglasmis": (0, 200, 0), "boyuna": (0, 0, 255), "enine": (255, 0, 0)}
 
 
 def draw_yolo_boxes(img_bgr, detections):
@@ -181,7 +181,8 @@ def resolve_target_mode(target_mode, predicted_label):
     """UI/CLI hedef bilgisini class id + label formatına çevir."""
     if target_mode == "prediction":
         return None, predicted_label
-    return (1 if target_mode == "helmet" else 0), target_mode
+    mapping = {"aglasmis": 0, "boyuna": 1, "enine": 2}
+    return mapping.get(target_mode), target_mode
 
 
 def get_target_gradcam_views(cnn_classifier, crop_pil, target_mode, layers=None, predicted_label=None):
@@ -222,8 +223,9 @@ def save_gradcam_layers(bundle_dir, gradcam_views):
             "heatmap_npy_file": heatmap_npy_path.name,
             "prediction": int(cam_result["prediction"]),
             "probabilities": {
-                "helmet": float(cam_result["probabilities"]["helmet"]),
-                "no_helmet": float(cam_result["probabilities"]["no_helmet"]),
+                "aglasmis": float(cam_result["probabilities"]["aglasmis"]),
+                "boyuna": float(cam_result["probabilities"]["boyuna"]),
+                "enine": float(cam_result["probabilities"]["enine"]),
             },
         }
 
@@ -287,8 +289,9 @@ def save_activation_bundle(
             "label": result["label"],
             "class_id": int(result["prediction"]),
             "confidence": float(result["confidence"]),
-            "helmet_probability": float(result["proba_helmet"]),
-            "no_helmet_probability": float(result["proba_no_helmet"]),
+            "aglasmis_probability": float(result.get("proba_aglasmis", 0)),
+            "boyuna_probability": float(result.get("proba_boyuna", 0)),
+            "enine_probability": float(result.get("proba_enine", 0)),
         },
         "yolo": {
             "confidence": float(result["yolo_conf"]),
@@ -347,7 +350,7 @@ def save_activation_comparison_bundle(
         target_dir = bundle_dir / slugify_filename(target_label)
         layer_manifest = save_gradcam_layers(target_dir, gradcam_views)
         targets_manifest[target_label] = {
-            "class_id": 1 if target_label == "helmet" else 0,
+            "class_id": {"aglasmis": 0, "boyuna": 1, "enine": 2}.get(target_label),
             "layers": layer_manifest,
         }
 
@@ -368,8 +371,14 @@ def save_activation_comparison_bundle(
             "label": result["label"],
             "class_id": int(result["prediction"]),
             "confidence": float(result["confidence"]),
-            "helmet_probability": float(result["proba_helmet"]),
-            "no_helmet_probability": float(result["proba_no_helmet"]),
+            "aglasmis_probability": float(result.get("proba_aglasmis", 0)),
+            "boyuna_probability": float(result.get("proba_boyuna", 0)),
+            "enine_probability": float(result.get("proba_enine", 0)),
+            "probabilities": {
+                "aglasmis": float(result.get("proba_aglasmis", 0)),
+                "boyuna": float(result.get("proba_boyuna", 0)),
+                "enine": float(result.get("proba_enine", 0))
+            }
         },
         "yolo": {
             "confidence": float(result["yolo_conf"]),
@@ -413,7 +422,7 @@ def run_single_image_pipeline(selected_path, yolo_model, dev, imgsz, stride,
     crops_pil = [Image.fromarray(crop_rgb) for crop_rgb in crops_rgb]
     batch_results = cnn_classifier.predict_batch(crops_pil, return_proba=True) if crops_pil else []
 
-    labels_map = {0: "no_helmet", 1: "helmet"}
+    labels_map = {0: "aglasmis", 1: "boyuna", 2: "enine"}
     results = []
     for crop_rgb, det, br in zip(crops_rgb, valid_detections, batch_results):
         label = labels_map[br["prediction"]]
@@ -427,8 +436,9 @@ def run_single_image_pipeline(selected_path, yolo_model, dev, imgsz, stride,
             "label": label,
             "confidence": br["confidence"],
             "prediction": br["prediction"],
-            "proba_helmet": br["probabilities"]["helmet"],
-            "proba_no_helmet": br["probabilities"]["no_helmet"],
+            "proba_aglasmis": br["probabilities"]["aglasmis"],
+            "proba_boyuna": br["probabilities"]["boyuna"],
+            "proba_enine": br["probabilities"]["enine"],
         })
 
     final_img = draw_final(img_bgr, results)
@@ -488,11 +498,12 @@ def render_activation_analysis(cnn_classifier, pipeline_data):
     selected_result = results[detection_idx]
     target_mode = st.radio(
         "Hedef skor",
-        options=["prediction", "helmet", "no_helmet"],
+        options=["prediction", "aglasmis", "boyuna", "enine"],
         format_func=lambda mode: {
             "prediction": f"Tahmin edilen sınıf ({selected_result['label']})",
-            "helmet": "helmet skoruna bak",
-            "no_helmet": "no_helmet skoruna bak",
+            "aglasmis": "aglasmis skoruna bak",
+            "boyuna": "boyuna skoruna bak",
+            "enine": "enine skoruna bak",
         }[mode],
         horizontal=True,
         key=f"activation_target_{pipeline_data['image_name']}_{detection_idx}",
@@ -502,7 +513,8 @@ def render_activation_analysis(cnn_classifier, pipeline_data):
         target_class = None
         target_label = selected_result["label"]
     else:
-        target_class = 1 if target_mode == "helmet" else 0
+        mapping = {"aglasmis": 0, "boyuna": 1, "enine": 2}
+        target_class = mapping.get(target_mode)
         target_label = target_mode
 
     crop_pil = Image.fromarray(pipeline_data["crops_rgb"][detection_idx])
@@ -523,8 +535,9 @@ def render_activation_analysis(cnn_classifier, pipeline_data):
             f"**Hedef skor:** `{target_label}`  \n"
             f"**CNN confidence:** `{selected_result['confidence']:.1%}`"
         )
-        st.metric("helmet olasılığı", f"{selected_result['proba_helmet']:.1%}")
-        st.metric("no_helmet olasılığı", f"{selected_result['proba_no_helmet']:.1%}")
+        st.metric("aglasmis olasılığı", f"{selected_result['proba_aglasmis']:.1%}")
+        st.metric("boyuna olasılığı", f"{selected_result['proba_boyuna']:.1%}")
+        st.metric("enine olasılığı", f"{selected_result['proba_enine']:.1%}")
         st.caption(
             f"BBox: ({selected_result['x1']}, {selected_result['y1']}) - "
             f"({selected_result['x2']}, {selected_result['y2']})"
@@ -586,8 +599,9 @@ def render_activation_analysis(cnn_classifier, pipeline_data):
                 st.image(cam_result["overlay"], caption=layer_name, width="stretch")
                 st.caption(
                     f"Pred={cam_result['prediction']} | "
-                    f"helmet={cam_result['probabilities']['helmet']:.1%} | "
-                    f"no_helmet={cam_result['probabilities']['no_helmet']:.1%}"
+                    f"aglasmis={cam_result['probabilities']['aglasmis']:.1%} | "
+                    f"boyuna={cam_result['probabilities']['boyuna']:.1%} | "
+                    f"enine={cam_result['probabilities']['enine']:.1%}"
                 )
 
 
@@ -596,8 +610,8 @@ def render_activation_analysis(cnn_classifier, pipeline_data):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def main():
-    st.set_page_config(page_title="Helmet Detection Pipeline", layout="wide")
-    st.title("Helmet Detection Pipeline")
+    st.set_page_config(page_title="Crack Detection Pipeline", layout="wide")
+    st.title("Crack Detection Pipeline")
     st.markdown("**YOLO Tespit → Kırpma → CNN Sınıflandırma → Sonuç**")
 
     if "single_image_pipeline" not in st.session_state:
@@ -698,16 +712,15 @@ def main():
         cols = st.columns(min(len(crops), 6))
         for i, (crop, result) in enumerate(zip(crops, results)):
             with cols[i % len(cols)]:
-                emoji = "✅" if result["label"] == "helmet" else "❌"
-                color = "green" if result["label"] == "helmet" else "red"
                 st.image(crop, width="stretch")
                 st.markdown(
-                    f'{emoji} **:{color}[{result["label"]}]** '
+                    f'**:{color}[{result["label"]}]** '
                     f'({result["confidence"]:.0%})'
                 )
                 st.caption(
-                    f'Helmet: {result["proba_helmet"]:.1%} | '
-                    f'No helmet: {result["proba_no_helmet"]:.1%}'
+                    f'Aglasmis: {result["proba_aglasmis"]:.1%} | '
+                    f'Boyuna: {result["proba_boyuna"]:.1%} | '
+                    f'Enine: {result["proba_enine"]:.1%}'
                 )
 
         # ── STEP 5: Final Result ─────────────────────────────────────────
@@ -719,13 +732,15 @@ def main():
         # ── Summary ──────────────────────────────────────────────────────
         st.markdown("---")
         st.header("Özet")
-        n_helmet = sum(1 for r in results if r["label"] == "helmet")
-        n_no = sum(1 for r in results if r["label"] == "no_helmet")
+        n_aglasmis = sum(1 for r in results if r["label"] == "aglasmis")
+        n_boyuna = sum(1 for r in results if r["label"] == "boyuna")
+        n_enine = sum(1 for r in results if r["label"] == "enine")
 
-        col1, col2, col3 = st.columns(3)
+        col1, col2, col3, col4 = st.columns(4)
         col1.metric("Toplam Tespit", len(results))
-        col2.metric("Helmet", n_helmet)
-        col3.metric("No Helmet", n_no)
+        col2.metric("Aglasmis", n_aglasmis)
+        col3.metric("Boyuna", n_boyuna)
+        col4.metric("Enine", n_enine)
 
         st.dataframe(
             [
@@ -750,8 +765,9 @@ def main():
         progress = st.progress(0)
         status = st.empty()
 
-        total_helmet = 0
-        total_no = 0
+        total_aglasmis = 0
+        total_boyuna = 0
+        total_enine = 0
 
         for idx, img_path in enumerate(image_paths):
             status.text(f"İşleniyor: {img_path.name} ({idx+1}/{len(image_paths)})")
@@ -778,21 +794,23 @@ def main():
             results = []
             if crops_pil:
                 batch_res = cnn_classifier.predict_batch(crops_pil, return_proba=True)
-                lmap = {0: "no_helmet", 1: "helmet"}
+                lmap = {0: "aglasmis", 1: "boyuna", 2: "enine"}
                 for d, br in zip(valid_detections, batch_res):
                     results.append({
                         **d,
                         "label": lmap[br["prediction"]],
                         "confidence": br["confidence"],
-                        "proba_helmet": br["probabilities"]["helmet"],
-                        "proba_no_helmet": br["probabilities"]["no_helmet"],
+                        "proba_aglasmis": br["probabilities"]["aglasmis"],
+                        "proba_boyuna": br["probabilities"]["boyuna"],
+                        "proba_enine": br["probabilities"]["enine"],
                     })
 
             final_img = draw_final(img_bgr, results)
             cv2.imwrite(str(OUTPUT_DIR / img_path.name), final_img)
 
-            total_helmet += sum(1 for r in results if r["label"] == "helmet")
-            total_no += sum(1 for r in results if r["label"] == "no_helmet")
+            total_aglasmis += sum(1 for r in results if r["label"] == "aglasmis")
+            total_boyuna += sum(1 for r in results if r["label"] == "boyuna")
+            total_enine += sum(1 for r in results if r["label"] == "enine")
 
             progress.progress((idx + 1) / len(image_paths))
 
@@ -800,7 +818,7 @@ def main():
         progress.empty()
         st.success(
             f"Tamamlandı! {len(image_paths)} görüntü işlendi. "
-            f"Helmet: {total_helmet}, No helmet: {total_no}. "
+            f"Aglasmis: {total_aglasmis}, Boyuna: {total_boyuna}, Enine: {total_enine}. "
             f"Sonuçlar: {OUTPUT_DIR}"
         )
 

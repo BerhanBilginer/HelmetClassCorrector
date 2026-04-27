@@ -24,6 +24,9 @@ Kullanım örnekleri:
                       --epochs 40 --lr 0.0008 --label-smoothing 0.15
 """
 
+import os
+os.environ['PYTORCH_ENABLE_MPS_FALLBACK'] = '1'
+
 import sys
 import argparse
 from pathlib import Path
@@ -43,7 +46,7 @@ DEFAULT_HELMET_FOCUS_OUTSIDE_PENALTY = 0.15
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description='Train HelmetClassifierNet v5 (EfficientNet-B0 + CBAM + FPN + EdgeTexture)',
+        description='Train CrackClassifierNet v5 (EfficientNet-B0 + CBAM + FPN + EdgeTexture)',
         formatter_class=argparse.ArgumentDefaultsHelpFormatter
     )
 
@@ -87,7 +90,7 @@ def parse_args():
                         help='CutMix alpha (0=kapalı)')
     parser.add_argument('--mixup-prob', type=float, default=0.5,
                         help='Her batch\'te mix uygulanma olasılığı')
-    parser.add_argument('--helmet-focus-loss-weight', type=float, default=DEFAULT_HELMET_FOCUS_LOSS_WEIGHT,
+    parser.add_argument('--helmet-focus-loss-weight', type=float, default=0.0,
                         help='Helmet örneklerinde üst-kask bölgesini teşvik eden yardımcı loss ağırlığı')
     parser.add_argument('--helmet-focus-sigma-x', type=float, default=DEFAULT_HELMET_FOCUS_SIGMA_X,
                         help='Helmet focus prior yatay genişliği')
@@ -101,8 +104,18 @@ def parse_args():
                         help='Prior dışına kayan aktivasyonlara uygulanan ek ceza')
 
     # Output
-    parser.add_argument('--output-dir', type=str, default='models/trained')
-    parser.add_argument('--model-name', type=str, default='helmet_classifier_v5.pth')
+    parser.add_argument('--output-dir', type=str, default='models/trained_crack')
+    parser.add_argument('--model-name', type=str, default='crack_classifier_v1.pth')
+
+    # Infrastructure
+    import platform
+    default_workers = 0 if platform.system() == 'Darwin' else 4
+    parser.add_argument('--num-workers', type=int, default=default_workers,
+                        help='DataLoader worker sayısı (Mac için 0 önerilir)')
+    
+    default_device = 'mps' if platform.system() == 'Darwin' else 'cuda'
+    parser.add_argument('--device', type=str, default=default_device,
+                        help='Eğitim cihazı (cuda, mps, cpu)')
 
     # Resume
     parser.add_argument('--resume', action='store_true',
@@ -115,7 +128,7 @@ def main():
     args = parse_args()
 
     print("=" * 70)
-    print(" " * 10 + "HELMET CLASSIFIER v5 TRAINING")
+    print(" " * 10 + "CRACK CLASSIFIER v5 TRAINING")
     print("=" * 70)
     print(f"\n📁 Dataset:         {args.dataset_dir}")
     print(f"📐 Input size:      {args.img_size}×{args.img_size}")
@@ -149,13 +162,14 @@ def main():
         print(f"\n❌ Dataset bulunamadı: {dataset_path}")
         return 1
 
-    for subdir in ['train/helmet', 'train/no_helmet', 'val/helmet', 'val/no_helmet']:
+    for subdir in ['train/aglasmis', 'train/boyuna', 'train/enine', 'val/aglasmis', 'val/boyuna', 'val/enine']:
         if not (dataset_path / subdir).exists():
             print(f"\n❌ Eksik klasör: {dataset_path / subdir}")
             return 1
 
     # Classifier oluştur
     classifier = CNNClassifier(
+        device=args.device,
         img_size=args.img_size,
         branch_type=args.branch,
         loss_type=args.loss,
@@ -182,8 +196,12 @@ def main():
     trainable = sum(p.numel() for p in classifier.model.parameters() if p.requires_grad)
     print(f"\n📐 Total: {total_params:,} | Trainable (Phase 1): {trainable:,}")
 
-    # Data
-    classifier.prepare_data(args.dataset_dir, batch_size=args.batch_size)
+    # Load data
+    classifier.prepare_data(
+        args.dataset_dir, 
+        batch_size=args.batch_size,
+        num_workers=args.num_workers
+    )
 
     # Train
     if args.resume:
@@ -196,6 +214,8 @@ def main():
         output_dir=args.output_dir,
         model_name=args.model_name,
         resume=args.resume,
+        num_workers=args.num_workers,
+        device=args.device
     )
 
     # Evaluate

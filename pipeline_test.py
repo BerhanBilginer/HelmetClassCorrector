@@ -110,7 +110,7 @@ def load_cnn_model(weights=CNN_WEIGHTS):
 # 4. ANNOTATE & SAVE
 # ═══════════════════════════════════════════════════════════════════════════════
 
-COLORS = {"helmet": (0, 200, 0), "no_helmet": (0, 0, 255)}
+COLORS = {"aglasmis": (0, 200, 0), "boyuna": (0, 0, 255), "enine": (255, 0, 0)}
 
 
 def annotate_image(img_bgr, results):
@@ -148,7 +148,7 @@ def run_pipeline(input_dir=INPUT_DIR, output_dir=OUTPUT_DIR,
     output_dir.mkdir(parents=True, exist_ok=True)
 
     print("=" * 60)
-    print("  HELMET DETECTION PIPELINE")
+    print("  CRACK DETECTION PIPELINE")
     print("=" * 60)
 
     # Load models
@@ -196,24 +196,22 @@ def run_pipeline(input_dir=INPUT_DIR, output_dir=OUTPUT_DIR,
         image_results = []
         if crops_pil:
             batch_results = cnn_classifier.predict_batch(crops_pil, return_proba=True)
-            labels_map = {0: "no_helmet", 1: "helmet"}
 
             for i, (det, br) in enumerate(zip(valid_detections, batch_results)):
-                label = labels_map[br["prediction"]]
                 result = {
                     "x1": det["x1"], "y1": det["y1"],
                     "x2": det["x2"], "y2": det["y2"],
                     "yolo_conf": det["conf"],
                     "yolo_cls": det["yolo_cls"],
-                    "label": label,
+                    "label": br["label"],
                     "confidence": br["confidence"],
-                    "proba_helmet": br["probabilities"]["helmet"],
-                    "proba_no_helmet": br["probabilities"]["no_helmet"],
+                    "proba_aglasmis": br["probabilities"]["aglasmis"],
+                    "proba_boyuna": br["probabilities"]["boyuna"],
+                    "proba_enine": br["probabilities"]["enine"],
                 }
                 image_results.append(result)
 
-                tag = "✅" if label == "helmet" else "❌"
-                print(f"  {tag} Det {i+1}: {label} ({br['confidence']:.1%})")
+                print(f"  ✅ Det {i+1}: {result['label']} ({br['confidence']:.1%})")
 
         # Annotate & save
         annotated = annotate_image(img_bgr, image_results)
@@ -226,21 +224,23 @@ def run_pipeline(input_dir=INPUT_DIR, output_dir=OUTPUT_DIR,
             "image_name": img_path.name,
             "save_path": str(save_path),
             "detections": image_results,
-            "num_helmet": sum(1 for r in image_results if r["label"] == "helmet"),
-            "num_no_helmet": sum(1 for r in image_results if r["label"] == "no_helmet"),
+            "num_aglasmis": sum(1 for r in image_results if r["label"] == "aglasmis"),
+            "num_boyuna": sum(1 for r in image_results if r["label"] == "boyuna"),
+            "num_enine": sum(1 for r in image_results if r["label"] == "enine"),
         })
 
     # Summary
     total_det = sum(len(r["detections"]) for r in all_results)
-    total_helmet = sum(r["num_helmet"] for r in all_results)
-    total_no_helmet = sum(r["num_no_helmet"] for r in all_results)
+    total_aglasmis = sum(r["num_aglasmis"] for r in all_results)
+    total_boyuna = sum(r["num_boyuna"] for r in all_results)
+    total_enine = sum(r["num_enine"] for r in all_results)
 
     print("\n" + "=" * 60)
     print("✅ PIPELINE TAMAMLANDI")
     print("=" * 60)
     print(f"  Görüntü: {len(all_results)}")
     print(f"  Toplam tespit: {total_det}")
-    print(f"  Helmet: {total_helmet}  |  No helmet: {total_no_helmet}")
+    print(f"  Aglasmis: {total_aglasmis}  |  Boyuna: {total_boyuna}  |  Enine: {total_enine}")
     print(f"  Sonuçlar: {output_dir}")
     print("=" * 60)
 

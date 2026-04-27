@@ -187,23 +187,22 @@ def mixup_criterion(criterion, pred, y_a, y_b, lam):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class HelmetDataset(Dataset):
-    """Helmet/No-Helmet dataset için PyTorch Dataset."""
+    """Çatlak dataset için PyTorch Dataset."""
     def __init__(self, data_dir, split='train', transform=None):
         self.data_dir = Path(data_dir) / split
         self.transform = transform
         self.samples = []
         self.labels = []
 
-        helmet_dir = self.data_dir / 'helmet'
-        no_helmet_dir = self.data_dir / 'no_helmet'
-
-        for ext in ['*.png', '*.jpg']:
-            for img_path in helmet_dir.glob(ext):
-                self.samples.append(img_path)
-                self.labels.append(1)
-            for img_path in no_helmet_dir.glob(ext):
-                self.samples.append(img_path)
-                self.labels.append(0)
+        classes = ['aglasmis', 'boyuna', 'enine']
+        for idx, cls_name in enumerate(classes):
+            cls_dir = self.data_dir / cls_name
+            if not cls_dir.exists():
+                continue
+            for ext in ['*.png', '*.jpg', '*.jpeg']:
+                for img_path in cls_dir.glob(ext):
+                    self.samples.append(img_path)
+                    self.labels.append(idx)
 
     def __len__(self):
         return len(self.samples)
@@ -460,14 +459,18 @@ class EdgeTextureBranch(nn.Module):
 
     def forward(self, x):
         # Denormalize → gerçek piksel değerleri (0-1)
-        x_raw = x * self.denorm_std + self.denorm_mean
+        mean = self.denorm_mean.to(x.device)
+        std = self.denorm_std.to(x.device)
+        x_raw = x * std + mean
 
         # RGB → Grayscale
         gray = 0.299 * x_raw[:, 0:1] + 0.587 * x_raw[:, 1:2] + 0.114 * x_raw[:, 2:3]
 
         # Sobel kenar haritaları
-        edge_x = F.conv2d(gray, self.sobel_x, padding=1)
-        edge_y = F.conv2d(gray, self.sobel_y, padding=1)
+        sx = self.sobel_x.to(x.device)
+        sy = self.sobel_y.to(x.device)
+        edge_x = F.conv2d(gray, sx, padding=1)
+        edge_y = F.conv2d(gray, sy, padding=1)
 
         # [grayscale, edge_x, edge_y] → yapısal 3-kanal girdi
         structural = torch.cat([gray, edge_x, edge_y], dim=1)
@@ -502,7 +505,7 @@ class HelmetClassifierNet(nn.Module):
     """
     def __init__(
         self,
-        num_classes=2,
+        num_classes=3,
         pretrained=True,
         branch_type='edge_texture',
         center_guidance=False,
@@ -741,7 +744,7 @@ class CNNClassifier:
                 print(f"⚠️  CUDA error: {e}, falling back to CPU")
                 self.device = torch.device('cpu')
         else:
-            self.device = device
+            self.device = torch.device(device) if isinstance(device, str) else device
 
         print(f"🖥️  Device: {self.device}")
 
@@ -813,7 +816,7 @@ class CNNClassifier:
 
     def _build_model(self, pretrained):
         self.model = HelmetClassifierNet(
-            num_classes=2,
+            num_classes=3,
             pretrained=pretrained,
             branch_type=self.branch_type,
             center_guidance=self.center_guidance,
@@ -934,24 +937,26 @@ class CNNClassifier:
 
     # ── Data ──────────────────────────────────────────────────────────────
 
-    def prepare_data(self, dataset_dir, batch_size=32):
+    def prepare_data(self, dataset_dir, batch_size=32, num_workers=4):
         """DataLoader'ları hazırlar."""
         print("📊 Dataset yükleniyor...")
         train_dataset = HelmetDataset(dataset_dir, split='train', transform=self.train_transform)
         val_dataset = HelmetDataset(dataset_dir, split='val', transform=self.test_transform)
         test_dataset = HelmetDataset(dataset_dir, split='test', transform=self.test_transform)
 
+        pin_mem = self.device.type == 'cuda'
+        
         self.train_loader = DataLoader(
             train_dataset, batch_size=batch_size, shuffle=True,
-            num_workers=4, pin_memory=True
+            num_workers=num_workers, pin_memory=pin_mem
         )
         self.val_loader = DataLoader(
             val_dataset, batch_size=batch_size, shuffle=False,
-            num_workers=4, pin_memory=True
+            num_workers=num_workers, pin_memory=pin_mem
         )
         self.test_loader = DataLoader(
             test_dataset, batch_size=batch_size, shuffle=False,
-            num_workers=4, pin_memory=True
+            num_workers=num_workers, pin_memory=pin_mem
         )
 
         print(f"✓ Train: {len(train_dataset)} samples")
@@ -1203,8 +1208,8 @@ class CNNClassifier:
         return ckpt
 
     def train(self, num_epochs=30, learning_rate=0.001,
-              output_dir='.', model_name='helmet_classifier_v5.pth',
-              resume=False):
+              output_dir='.', model_name='crack_classifier_v1.pth',
+              resume=False, num_workers=0, device=None):
         """
         2-fazlı transfer learning ile eğitim.
           Phase 1: Backbone frozen, head eğitimi (patience-based early stop)
@@ -1212,7 +1217,14 @@ class CNNClassifier:
 
         Args:
             resume: True ise output_dir/checkpoint_last.pth'den devam eder
+            num_workers: DataLoader için worker sayısı
+            device: 'cuda', 'mps' veya 'cpu'
         """
+        if device:
+            self.device = torch.device(device)
+            self.model = self.model.to(self.device)
+            print(f"Model {self.device} cihazına taşındı.")
+        
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         best_model_path = str(output_dir / model_name)
@@ -1423,7 +1435,7 @@ class CNNClassifier:
         print(f"\nAccuracy: {acc:.4f}")
         print("\nClassification Report:")
         print(classification_report(all_labels, all_preds,
-                                    target_names=['no_helmet', 'helmet']))
+                                    target_names=['aglasmis', 'boyuna', 'enine']))
         cm = confusion_matrix(all_labels, all_preds)
         print("Confusion Matrix:")
         print(cm)
@@ -1460,8 +1472,9 @@ class CNNClassifier:
                 'prediction': pred,
                 'confidence': float(probs[pred]),
                 'probabilities': {
-                    'no_helmet': float(probs[0]),
-                    'helmet': float(probs[1])
+                    'aglasmis': float(probs[0]),
+                    'boyuna': float(probs[1]),
+                    'enine': float(probs[2])
                 }
             }
         return pred
@@ -1501,8 +1514,9 @@ class CNNClassifier:
                 'prediction': pred,
                 'confidence': float(avg_probs[pred]),
                 'probabilities': {
-                    'no_helmet': float(avg_probs[0]),
-                    'helmet': float(avg_probs[1])
+                    'aglasmis': float(avg_probs[0]),
+                    'boyuna': float(avg_probs[1]),
+                    'enine': float(avg_probs[2])
                 },
                 'tta_views': len(self._tta_transforms)
             }
@@ -1530,8 +1544,9 @@ class CNNClassifier:
                     'prediction': int(preds[i]),
                     'confidence': float(probs[i][preds[i]]),
                     'probabilities': {
-                        'no_helmet': float(probs[i][0]),
-                        'helmet': float(probs[i][1])
+                        'aglasmis': float(probs[i][0]),
+                        'boyuna': float(probs[i][1]),
+                        'enine': float(probs[i][2])
                     }
                 })
             else:
@@ -1628,8 +1643,9 @@ class CNNClassifier:
             'prediction': pred,
             'confidence': float(probs[pred]),
             'probabilities': {
-                'no_helmet': float(probs[0]),
-                'helmet': float(probs[1])
+                'aglasmis': float(probs[0]),
+                'boyuna': float(probs[1]),
+                'enine': float(probs[2])
             }
         }
 
@@ -1672,7 +1688,8 @@ class CNNClassifier:
             axes[i + 1].set_title(f'{name}\n{result["confidence"]:.1%}')
             axes[i + 1].axis('off')
 
-        pred_label = 'helmet' if result['prediction'] == 1 else 'no_helmet'
+        class_names = ['aglasmis', 'boyuna', 'enine']
+        pred_label = class_names[result['prediction']]
         fig.suptitle(f'Grad-CAM: {pred_label} ({result["confidence"]:.1%})',
                      fontsize=14, fontweight='bold')
         plt.tight_layout()
@@ -1854,8 +1871,8 @@ class CNNClassifier:
         output_dir = Path(output_dir)
         plt.figure(figsize=(8, 6))
         sns.heatmap(cm, annot=True, fmt='d', cmap='Blues',
-                    xticklabels=['no_helmet', 'helmet'],
-                    yticklabels=['no_helmet', 'helmet'])
+                    xticklabels=['aglasmis', 'boyuna', 'enine'],
+                    yticklabels=['aglasmis', 'boyuna', 'enine'])
         plt.title('Confusion Matrix')
         plt.ylabel('True Label')
         plt.xlabel('Predicted Label')
@@ -1903,12 +1920,12 @@ def main():
     parser.add_argument('--helmet-focus-center-x', type=float, default=DEFAULT_HELMET_FOCUS_CENTER_X)
     parser.add_argument('--helmet-focus-center-y', type=float, default=DEFAULT_HELMET_FOCUS_CENTER_Y)
     parser.add_argument('--helmet-focus-outside-penalty', type=float, default=DEFAULT_HELMET_FOCUS_OUTSIDE_PENALTY)
-    parser.add_argument('--output-dir', type=str, default='models/trained')
-    parser.add_argument('--model-name', type=str, default='helmet_classifier_v5.pth')
+    parser.add_argument('--output-dir', type=str, default='models/trained_crack')
+    parser.add_argument('--model-name', type=str, default='crack_classifier_v1.pth')
     args = parser.parse_args()
 
     print("=" * 70)
-    print(" " * 15 + "HELMET CLASSIFIER v5 TRAINING")
+    print(" " * 15 + "CRACK CLASSIFIER v5 TRAINING")
     print("=" * 70)
 
     classifier = CNNClassifier(
