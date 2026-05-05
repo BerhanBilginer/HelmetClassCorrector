@@ -26,14 +26,20 @@ wheels/
 # Jupyter Notebook
 .ipynb_checkpoints
 
-# Dataset
+# Dataset & outputs
 kiran_dataset/
 dataset/
-test/cropped_images/
+test/
+results/
+cropped_data/
+data/
+*.csv
+*.json
 
-# Trained models (optional - uncomment if you want to track them)
-# models/trained/*.pkl
-# models/trained/*.pth
+# Trained models
+models/trained/
+*.pth
+*.pt
 
 # IDE
 .vscode/
